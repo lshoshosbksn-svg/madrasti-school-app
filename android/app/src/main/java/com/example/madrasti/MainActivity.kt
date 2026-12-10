@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -26,11 +27,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
 // For a physical phone, replace this with the server's LAN address.
-private const val BASE_URL = "http://10.0.2.2:8000"
+private const val BASE_URL = "http://127.0.0.1:8000"
 private val Navy = Color(0xFF123B70)
 private val Blue = Color(0xFF2463A6)
 private val Pale = Color(0xFFF3F7FC)
@@ -46,8 +49,35 @@ class MainActivity : ComponentActivity() {
 data class Student(val id: Int, val name: String, val klass: String, val section: String)
 data class Grade(val subject: String, val term: String, val score: String, val max: String)
 
+private fun adminLogin(username: String, password: String): String {
+    val json = JSONObject().apply {
+        put("username", username)
+        put("password", password)
+    }
+    val body = json.toString().toRequestBody(
+        "application/json; charset=utf-8".toMediaType()
+    )
+    val request = Request.Builder()
+        .url("$BASE_URL/api/admin/login")
+        .post(body)
+        .build()
+
+    client.newCall(request).execute().use { response ->
+        val result = response.body?.string() ?: "{}"
+        if (!response.isSuccessful) {
+            throw IllegalStateException("بيانات الدخول غير صحيحة")
+        }
+        return JSONObject(result).getString("token")
+    }
+}
+
 @Composable
 fun MadrastiApp() {
+    var adminToken by remember { mutableStateOf<String?>(null) }
+    var showAdminLogin by remember { mutableStateOf(false) }
+    var adminUsername by remember { mutableStateOf("") }
+    var adminPassword by remember { mutableStateOf("") }
+    var adminMessage by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var klass by remember { mutableStateOf("") }
     var students by remember { mutableStateOf(listOf<Student>()) }
@@ -56,7 +86,56 @@ fun MadrastiApp() {
     var message by remember { mutableStateOf("ابحث عن الطالب باستخدام اسمه وصفه الدراسي") }
     var loading by remember { mutableStateOf(false) }
 
+
     MaterialTheme(colorScheme = lightColorScheme(primary = Navy, secondary = Blue, background = Pale)) {
+        if (showAdminLogin) {
+            AlertDialog(
+                onDismissRequest = { showAdminLogin = false },
+                title = { Text("دخول الإدارة") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = adminUsername,
+                            onValueChange = { adminUsername = it },
+                            label = { Text("اسم المستخدم") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = adminPassword,
+                            onValueChange = { adminPassword = it },
+                            label = { Text("كلمة المرور") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        Text(adminMessage, color = Color.Red)
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        adminMessage = "جارٍ التحقق..."
+                        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                            try {
+                                val token = adminLogin(adminUsername, adminPassword)
+                                withContext(Dispatchers.Main) {
+                                    adminToken = token
+                                    adminPassword = ""
+                                    adminMessage = ""
+                                    showAdminLogin = false
+                                }
+                            } catch (_: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    adminMessage = "اسم المستخدم أو كلمة المرور غير صحيحة"
+                                }
+                            }
+                        }
+                    }) { Text("دخول") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAdminLogin = false }) { Text("إلغاء") }
+                }
+            )
+        }
+
         CompositionLocalProvider(LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl) {
             Scaffold(containerColor = Pale, topBar = {
                 Column(Modifier.fillMaxWidth().background(Navy).padding(horizontal = 22.dp, vertical = 22.dp)) {
@@ -65,7 +144,9 @@ fun MadrastiApp() {
                         Spacer(Modifier.width(10.dp))
                         Text("مدرستي", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
-                        Text("إدارة الدرجات", color = Color(0xFFDCEBFF), fontSize = 13.sp)
+                        TextButton(onClick = { showAdminLogin = true }) {
+                            Text("إدارة الدرجات", color = Color(0xFFDCEBFF), fontSize = 13.sp)
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("ملف الطالب ونتائجه الدراسية", color = Color(0xFFDCEBFF), fontSize = 14.sp)
